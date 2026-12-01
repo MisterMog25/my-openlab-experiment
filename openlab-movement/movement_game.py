@@ -104,17 +104,17 @@ def wait_connected(env, timeout_s=5.0):
 # ---------------------------------------------------------------- player positions
 ### NIKITA's part ########################################################
 
+#mqtt message to {player_id: (x, y)}.
 def parse_players(payload):
-    """Turns an MQTT message into {player_id: (x, y)}."""
     data = json.loads(payload)
     players = {}
     try:
         if isinstance(data, dict) and "positions" in data:
-            # simulator: {"positions": [[x, y], ...]}
+            # simulator parse
             for i, (x, y) in enumerate(data["positions"], 1):
                 players[f"SimPlayer-{i}"] = (float(x), float(y))
         else:
-            # cameras: [{"Id": ..., "Position": {"X": ..., "Y": ...}}]
+            # cameras parse 
             if isinstance(data, dict):
                 data = [data]
             for i, person in enumerate(data, 1):
@@ -125,10 +125,11 @@ def parse_players(payload):
     return players
 
 
+#checking position and save it 
 class PositionFeed:
-    """Listens to the positions topic and keeps the newest frames in a queue."""
 
     def __init__(self, env, topic):
+        #safe queue for people
         self.frames = queue.Queue()
         env.mqtt.listen_on(topic)
         env.mqtt.subscribe_to(topic, self._on_message)
@@ -136,7 +137,7 @@ class PositionFeed:
     def _on_message(self, msg):
         try:
             players = parse_players(msg.payload)
-        except ValueError:  # broken JSON
+        except ValueError: 
             return
         self.frames.put((time.monotonic(), players))
 
@@ -147,7 +148,6 @@ class PositionFeed:
             return None
 
     def clear(self):
-        """Throws away old frames."""
         while not self.frames.empty():
             self.frames.get_nowait()
 
@@ -156,19 +156,22 @@ class PositionFeed:
 
 def wait_for_player(openlab, voice, feed, lamp_ctrl):
     openlab.lights.turn_off()
+    # making start zone
     zone = list(lamp_ctrl.make_start_position(openlab, start=START_LAMP, hw=3))
     voice.say("Stand on the yellow platform.")
+    # clearing queue 
     feed.clear()
 
-    inside_since = {}  # player_id -> time when they stepped on the platform
+    inside_since = {}  
     while True:
         frame = feed.get()
         if frame:
             t, players = frame
-            # keep only players who are on the platform right now
+            # keeping only on platform 
             inside_since = {pid: inside_since.get(pid, t)
                             for pid, (x, y) in players.items()
                             if find_nearest_light(x, y) in zone}
+        #is enough standing
         for pid, since in inside_since.items():
             if time.monotonic() - since >= DWELL_S:
                 return pid, zone
@@ -187,8 +190,9 @@ def show_path(openlab, voice, path):
     voice.say("Go!")
 
 
+# splash if player goes wrong
 def splash(openlab, center_lamp, color, keep=()):
-    """Wave of `color` that spreads from center_lamp over all lamps except `keep`."""
+
     origin = LIGHT_POSITIONS[center_lamp]
     lamps = [lamp for lamp in LIGHT_POSITIONS if lamp not in keep]
 
