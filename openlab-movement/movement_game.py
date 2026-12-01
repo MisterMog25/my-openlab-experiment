@@ -59,6 +59,7 @@ for col in range(1, 28):
 
 
 # ---------------------------------------------------------------- helpers
+### TYMOFII's part ########################################################
 
 def find_nearest_light(x, y):
     """Returns the id of the light closest to the position (x, y)."""
@@ -101,6 +102,7 @@ def wait_connected(env, timeout_s=5.0):
 
 
 # ---------------------------------------------------------------- player positions
+### NIKITA's part ########################################################
 
 def parse_players(payload):
     """Turns an MQTT message into {player_id: (x, y)}."""
@@ -206,6 +208,7 @@ def splash(openlab, center_lamp, color, keep=()):
     openlab.lights.set_colors({lamp: OFF for lamp in range(82, 98)}, fade=500)  
     time.sleep(0.5)
 
+### MARK's part ########################################################
 
 def walk_path(openlab, voice, feed, player_id, path, start_zone):
     """Follows the player along the path. Returns True if they finish, False if they lose."""
@@ -294,7 +297,8 @@ def walk_path(openlab, voice, feed, player_id, path, start_zone):
         last_seen = time.monotonic()
 
 
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------- main 
+### TYMOFII's part ########################################################
 
 def main():
     parser = argparse.ArgumentParser(description="OpenLab path game")
