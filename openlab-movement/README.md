@@ -36,7 +36,7 @@ In the lab the game talks through the room speakers (*"Stand on the yellow platf
 | Name | GitHub |
 | --- | --- |
 | Mark | [@MisterMog25](https://github.com/MisterMog25) |
-| Nikita | — |
+| Nikita | @nikitazybin |
 | Tymofii | [@n0stylist](https://github.com/n0stylist) |
 
 ### Who did what
