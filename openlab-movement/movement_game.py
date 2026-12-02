@@ -15,22 +15,22 @@ from tuke_openlab.lights import Color
 
 import Lamps
 
-# ---------------------------------------------------------------- settings
+# --- settings ---
 
 LEVELS = [
     list(range(31, 46)),
     [4, 5, 6, 33, 60, 61, 62, 35, 8, 9, 10, 37, 64, 65, 66, 39, 12, 13],
 ]
 
-START_LAMP = 1          # the start platform is drawn around this lamp
-ATTEMPTS = 3            # wrong steps allowed per level
-STEP_S = 0.4            # seconds between lamps when showing the path
-HOLD_S = 7.0            # seconds the path stays visible
-DWELL_S = 1.0           # seconds a player must stand on the platform
-TOLERANCE_M = 0.5       # how far from the route line is still OK (meters)
-GRACE_S = 0.3           # a wrong position must last this long ...
-CONFIRM_FRAMES = 2      # ... and for this many camera frames
-LOST_TIMEOUT_S = 15.0   # game over if we don't see the player this long
+START_LAMP = 1          # start platform around this lamp
+ATTEMPTS = 3            # max wrong steps per level
+STEP_S = 0.4            # delay between lamps during preview
+HOLD_S = 7.0            # how long full path stays lit
+DWELL_S = 1.0           # time needed on start zone
+TOLERANCE_M = 0.5       # max distance off the line
+GRACE_S = 0.3           # min time on bad spot before counting
+CONFIRM_FRAMES = 2      # camera frames needed to confirm bad spot
+LOST_TIMEOUT_S = 15.0   # lose if player disappears too long
 
 GREEN = Color(0, 255, 0)
 RED = Color(255, 0, 0)
@@ -43,31 +43,29 @@ AUDIO_TOPIC = "openlab/audio"
 VOLUME_TOPIC = "openlab/audio/volume"
 MUTE_TOPIC = "openlab/audio/volume/mute"
 
-# ---------------------------------------------------------------- light positions
+# --- light coords ---
 
 
-OFFSET_X, OFFSET_Y = -1.0, -3.0
+OFFSET_X, OFFSET_Y = 0.0, 0.0
 LIGHT_POSITIONS = {}
 
 
 for col in range(1, 28):
-    x = 0.8 + (col - 1) * 0.77 + OFFSET_X
-    LIGHT_POSITIONS[28 - col] = (x, 11.0 + OFFSET_Y)  # top row
-    LIGHT_POSITIONS[55 - col] = (x, 9.0 + OFFSET_Y)   # middle row
-    LIGHT_POSITIONS[82 - col] = (x, 7.0 + OFFSET_Y)   # lower row
+    x = 0.1 + (col - 1) * 0.80
+    LIGHT_POSITIONS[28 - col] = (x, 7.0)  # top row
+    LIGHT_POSITIONS[55 - col] = (x, 5.0)   # middle row
+    LIGHT_POSITIONS[82 - col] = (x, 4.0)   # lower row
 
 
 
-# ---------------------------------------------------------------- helpers
+# --- helpers ---
 ### TYMOFII's part ########################################################
 
 def find_nearest_light(x, y):
-    """Returns the id of the light closest to the position (x, y)."""
     return min(LIGHT_POSITIONS, key=lambda i: math.dist((x, y), LIGHT_POSITIONS[i]))
 
 
 def dist_to_segment(p, a, b):
-    """Distance from point p to the line segment a-b."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     length2 = dx * dx + dy * dy
     if length2 == 0:
@@ -94,7 +92,6 @@ class Voice:
 
 
 def wait_connected(env, timeout_s=5.0):
-    """Waits until the MQTT client is connected."""
     client = getattr(env.mqtt, "_client", None)
     deadline = time.monotonic() + timeout_s
     while client is not None and not client.is_connected() and time.monotonic() < deadline:
@@ -102,7 +99,7 @@ def wait_connected(env, timeout_s=5.0):
 
 
 # ---------------------------------------------------------------- player positions
-### NIKITA's part ########################################################
+### NIKITA's part ##################################################
 
 #mqtt message to {player_id: (x, y)}.
 def parse_players(payload):
@@ -152,14 +149,14 @@ class PositionFeed:
             self.frames.get_nowait()
 
 
-# ---------------------------------------------------------------- game steps
+# --- game steps ---
 
 def wait_for_player(openlab, voice, feed, lamp_ctrl):
     openlab.lights.turn_off()
-    # making start zone
+    # build start zone
     zone = list(lamp_ctrl.make_start_position(openlab, start=START_LAMP, hw=3))
     voice.say("Stand on the yellow platform.")
-    # clearing queue 
+    # drop old frames
     feed.clear()
 
     inside_since = {}  
@@ -167,11 +164,11 @@ def wait_for_player(openlab, voice, feed, lamp_ctrl):
         frame = feed.get()
         if frame:
             t, players = frame
-            # keeping only on platform 
+            # only keep people on the platform
             inside_since = {pid: inside_since.get(pid, t)
                             for pid, (x, y) in players.items()
                             if find_nearest_light(x, y) in zone}
-        #is enough standing
+        # check if stood long enough
         for pid, since in inside_since.items():
             if time.monotonic() - since >= DWELL_S:
                 return pid, zone
@@ -190,7 +187,7 @@ def show_path(openlab, voice, path):
     voice.say("Go!")
 
 
-# splash if player goes wrong
+# wave effect on mistake
 def splash(openlab, center_lamp, color, keep=()):
 
     origin = LIGHT_POSITIONS[center_lamp]
@@ -209,19 +206,18 @@ def splash(openlab, center_lamp, color, keep=()):
     time.sleep(0.4)
     openlab.lights.set_colors({lamp: OFF for lamp in lamps}, fade=500)
     openlab.lights.set_colors({lamp: OFF for lamp in range(82, 98)}, fade=500)  
-    openlab.lights.set_colors({lamp: OFF for lamp in range(82, 98)}, fade=500)  
     time.sleep(0.5)
 
-### MARK's part ########################################################
+### MARK's part #############################################
 
 def walk_path(openlab, voice, feed, player_id, path, start_zone):
     """Follows the player along the path. Returns True if they finish, False if they lose."""
     finish = path[-1]
-    reached = 0                 # how many lamps of the path are done
+    reached = 0                 # progress along path
     attempts = ATTEMPTS
-    wrong_since = None          # when the player first stood on a wrong spot
-    wrong_frames = 0            # how many frames in a row were wrong
-    must_return = False         # after a mistake: wait until the player is back on the path
+    wrong_since = None          # timer start for bad spot
+    wrong_frames = 0            # consecutive bad frames
+    must_return = False         # wait until they get back on last lamp
 
     exit_lamp = min(start_zone,
                     key=lambda i: math.dist(LIGHT_POSITIONS[i], LIGHT_POSITIONS[path[0]]))
@@ -245,14 +241,14 @@ def walk_path(openlab, voice, feed, player_id, path, start_zone):
         done = path[:reached]
         upcoming = path[reached:reached + 2]  
 
-        # After a mistake ignore everything until the player is back on a safe lamp.
+        # pause checks until back on a valid lamp
         if must_return:
             if nearest not in done + start_zone + upcoming:
                 continue
             must_return = False
             voice.say("Good, keep going.")
 
-        # Correct step
+        # hit next lamp
         if nearest in upcoming:
             new_reached = reached + upcoming.index(nearest) + 1
             for lamp in path[reached:new_reached]:
@@ -267,21 +263,21 @@ def walk_path(openlab, voice, feed, player_id, path, start_zone):
                 voice.say("Halfway there!")
             continue
 
-        # Harmless position
+        # close enough to line
         points = route[:reached + 2]
         off_route = min(dist_to_segment((x, y), a, b) for a, b in zip(points, points[1:]))
         if nearest in start_zone or nearest in done or off_route <= TOLERANCE_M:
             wrong_since, wrong_frames = None, 0
             continue
 
-        # Wrong position
+        # confirm mistake
         if wrong_since is None:
             wrong_since, wrong_frames = last_seen, 0
         wrong_frames += 1
         if wrong_frames < CONFIRM_FRAMES or last_seen - wrong_since < GRACE_S:
             continue
 
-        # Mistake
+        # mistake
         attempts -= 1
         wrong_since, wrong_frames = None, 0
         print(f"wrong step: expected {path[reached]}, player at {nearest}, attempts left {attempts}")
@@ -301,8 +297,7 @@ def walk_path(openlab, voice, feed, player_id, path, start_zone):
         last_seen = time.monotonic()
 
 
-# ---------------------------------------------------------------- main 
-### TYMOFII's part ########################################################
+### TYMOFII's part #######################################################
 
 def main():
     parser = argparse.ArgumentParser(description="OpenLab path game")
@@ -338,11 +333,10 @@ def main():
                 print("game over")
                 break
 
-            # level done: green wave from the finish lamp, the path stays green
+            # win animation
             splash(openlab, path[-1], GREEN, keep=path)
             openlab.lights.turn_off()
 
-            # then the path flashes white and green for about 2 seconds
             for _ in range(4):
                 openlab.lights.set_color(path, Color(w=255), fade=150)
                 time.sleep(0.33)
@@ -351,7 +345,7 @@ def main():
         else:
             voice.say("You finished all levels. Congratulations!")
 
-        time.sleep(4.0)  # let the last sentence finish
+        time.sleep(4.0) 
     except KeyboardInterrupt:
         pass
     finally:
